@@ -2,6 +2,7 @@ package palamarchuk.sitelistgenerator;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
@@ -17,17 +18,18 @@ import java.io.Writer;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 public class SiteListGenerator {
     private static final String SCRAPED = "scraped";
     private static final String VISITED = "visited";
-    private static final String ORDER = "order";
+    private static final String CENTER = "center";
     private static final String HELP = "help";
     private static final String SITE_LIST = "site-list";
+    public static final String DISTANCE = "distance";
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -41,31 +43,52 @@ public class SiteListGenerator {
         }
         var options = optionsOpt.get();
 
-        var visitedSites = loadVistedSites(options);
-        print("Loaded " + visitedSites.size() + " visited web sites");
+        var places = loadPlaces(options);
 
-        var places = new ArrayList<JsonNode>();
-        var noWebsitePlaces = new ArrayList<JsonNode>();
-        loadPlaces(options, visitedSites, places, noWebsitePlaces);
-        print("Filtered scraped places down to " + places.size());
-        print("and " + noWebsitePlaces.size() + " without websites");
-
-        print("Node type: " + visitedSites);
+        if (options.centerLat.isPresent()) {
+            print("Sorting places by distance");
+            addDistanceAndSort(places, options.centerLat.get(), options.centerLng.get());
+        }
     }
 
-    private void loadPlaces(SLGOptions options, Set<String> visitedSites,
-            List<JsonNode> placesOut, List<JsonNode> noWebsitePlacesOut) throws IOException {
+    private void addDistanceAndSort(List<JsonNode> places, double centerLat, double centerLng) {
+        for (var place: places) {
+            ObjectNode location = (ObjectNode) place.get("location");
+            if (place instanceof ObjectNode o) {
+                double placeLat = location.get("lat").asDouble();
+                double placeLng = location.get("lng").asDouble();
+                double metersToMiles = 1609.344;
+                double distance = distance(centerLat, centerLng, placeLat, placeLng) / metersToMiles;
+                o.put(DISTANCE, distance);
+            } else {
+                throw new IllegalArgumentException("Unexpected node type " + place.getClass() +
+                        " in " + place);
+            }
+        }
+
+        places.sort(Comparator.comparingDouble(n -> n.get(DISTANCE).asDouble()));
+    }
+
+    private boolean hasWebsite(JsonNode place) {
+        JsonNode websiteNode = place.get("website");
+        return websiteNode != null && !websiteNode.isNull();
+    }
+
+    private List<JsonNode> loadPlaces(SLGOptions options) throws IOException {
+        var visitedSites = loadVisitedSites(options);
+
         JsonNode root = mapper.readTree(options.scrapedPlaces);
         print("Loaded " + root.size() + " scraped places");
+        int noWebsitePlaceCount = 0;
+        var places = new ArrayList<JsonNode>();
         for (var n: root) {
-            JsonNode title = n.get("title");
-            JsonNode websiteNode = n.get("website");
-            if (websiteNode == null || websiteNode.isNull()) {
-                noWebsitePlacesOut.add(n);
+            if (!hasWebsite(n)) {
+                places.add(n);
+                noWebsitePlaceCount++;
                 continue;
             }
             URI uri;
-            var website = websiteNode.asText();
+            var website = n.get("website").asText();
             var urlPrefix = "/url?q=";
             if (website.startsWith(urlPrefix)) {
                 website = website.substring(urlPrefix.length());
@@ -73,12 +96,12 @@ public class SiteListGenerator {
             try {
                 uri = new URI(website);
             } catch (URISyntaxException e) {
-                print("Failed to parse " + website + " for " + title + ", skipping");
+                print("Failed to parse " + website + " for " + n.get("title") + ", skipping");
                 continue;
             }
             String scheme = uri.getScheme();
             if (scheme == null || !scheme.equals("https") && !scheme.equals("http")) {
-                print("Unexpected scheme " + scheme + " in " + websiteNode + ", skipping it");
+                print("Unexpected scheme " + scheme + " in " + website + ", skipping it");
                 continue;
             }
             String host = uri.getHost();
@@ -87,15 +110,19 @@ public class SiteListGenerator {
                 host = host.substring(www.length());
             }
             if (!visitedSites.contains(host)) {
-                placesOut.add(n);
+                places.add(n);
             }
         }
+        print("Filtered scraped places down to " + places.size());
+        print("of which " + noWebsitePlaceCount + " don't have web sites.");
+        return places;
     }
 
-    private HashSet<String> loadVistedSites(SLGOptions options) throws IOException {
+    private HashSet<String> loadVisitedSites(SLGOptions options) throws IOException {
         JsonNode root = mapper.readTree(options.visitedSites);
         var visitedSites = new HashSet<String>();
         root.fieldNames().forEachRemaining(visitedSites::add);
+        print("Loaded " + visitedSites.size() + " visited web sites");
         return visitedSites;
     }
 
@@ -136,6 +163,18 @@ public class SiteListGenerator {
                 return Optional.empty();
             }
 
+            if (cl.hasOption(CENTER)) {
+                var s = cl.getOptionValue(CENTER);
+                var parts = s.split(",");
+                if (parts.length != 2) {
+                    printError("Expected 2 components in the \"" + CENTER + "\" value, but got "
+                            + parts.length, options);
+                    return Optional.empty();
+                }
+                o.centerLat = Optional.of(Double.parseDouble(parts[0]));
+                o.centerLng = Optional.of(Double.parseDouble(parts[1]));
+            }
+
             return Optional.of(o);
         } catch (ParseException e) {
             print("Command line parsing failure: " + e.getMessage());
@@ -150,9 +189,10 @@ public class SiteListGenerator {
         options.addOption("v", VISITED, true,"JSON file name with the output of the VisitLogger "
                 + "browser extension with a list of already visited sites. Required. The already "
                 + "visited sites in the Scraper output will be skipped.");
-        options.addOption("o", ORDER, true, "If specified the place entries in the output HTML "
-                + "file should be ordered by a distance to the specified coordinates. Optional. "
-                + "The value is two floating point numbers showing XXX, for example XXX.");
+        options.addOption("c", CENTER, true, "If specified the place entries in the output HTML "
+                + "file will be ordered by a distance to the specified coordinates. Optional. "
+                + "The value is two floating point numbers showing the center latitude and "
+                + "longitude, for example \"38.91753068230539,-77.0379479525436\".");
         options.addOption("l", SITE_LIST, true, "The name of the HTML file to generate with the "
                 + "list of web sites to visit. Required.");
         options.addOption("h", HELP, false, "Print this message and exit. Optional.");
@@ -178,9 +218,30 @@ public class SiteListGenerator {
         formatter.printHelp("gmSearch", header, options, null);
     }
 
+    /**
+     * Calculate distance between two points in latitude and longitude taking
+     * into account height difference. If you are not interested in height
+     * difference pass 0.0. Uses Haversine method as its base.
+     * Copied from StackOverflow.
+     * @return distance in meters
+     */
+    public static double distance(double lat1, double lng1, double lat2, double lng2) {
+        int R = 6371; // Radius of the earth
+
+        double latDistance = Math.toRadians(lat2 - lat1);
+        double lonDistance = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(latDistance / 2) * Math.sin(latDistance / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(lonDistance / 2) * Math.sin(lonDistance / 2);
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return R * c * 1000; // convert to meters
+    }
+
     private static class SLGOptions {
         Reader scrapedPlaces;
         Reader visitedSites;
         Writer siteList;
+        Optional<Double> centerLat = Optional.empty();
+        Optional<Double> centerLng = Optional.empty();
     }
 }
