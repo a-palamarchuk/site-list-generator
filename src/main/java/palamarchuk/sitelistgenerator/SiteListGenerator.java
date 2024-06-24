@@ -14,15 +14,22 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public class SiteListGenerator {
     private static final String SCRAPED = "scraped";
     private static final String VISITED = "visited";
     private static final String ORDER = "order";
-    public static final String HELP = "help";
-    public static final String SITE_LIST = "site-list";
+    private static final String HELP = "help";
+    private static final String SITE_LIST = "site-list";
+
+    private final ObjectMapper mapper = new ObjectMapper();
 
     public static void main(String[] args) throws Exception {
         new SiteListGenerator().run(args);
@@ -33,18 +40,63 @@ public class SiteListGenerator {
             return;
         }
         var options = optionsOpt.get();
-        ObjectMapper mapper = new ObjectMapper();
-        JsonNode root = mapper.readTree(options.visitedSites);
 
+        var visitedSites = loadVistedSites(options);
+        print("Loaded " + visitedSites.size() + " visited web sites");
+
+        var places = new ArrayList<JsonNode>();
+        var noWebsitePlaces = new ArrayList<JsonNode>();
+        loadPlaces(options, visitedSites, places, noWebsitePlaces);
+        print("Filtered scraped places down to " + places.size());
+        print("and " + noWebsitePlaces.size() + " without websites");
+
+        print("Node type: " + visitedSites);
+    }
+
+    private void loadPlaces(SLGOptions options, Set<String> visitedSites,
+            List<JsonNode> placesOut, List<JsonNode> noWebsitePlacesOut) throws IOException {
+        JsonNode root = mapper.readTree(options.scrapedPlaces);
+        print("Loaded " + root.size() + " scraped places");
+        for (var n: root) {
+            JsonNode title = n.get("title");
+            JsonNode websiteNode = n.get("website");
+            if (websiteNode == null || websiteNode.isNull()) {
+                noWebsitePlacesOut.add(n);
+                continue;
+            }
+            URI uri;
+            var website = websiteNode.asText();
+            var urlPrefix = "/url?q=";
+            if (website.startsWith(urlPrefix)) {
+                website = website.substring(urlPrefix.length());
+            }
+            try {
+                uri = new URI(website);
+            } catch (URISyntaxException e) {
+                print("Failed to parse " + website + " for " + title + ", skipping");
+                continue;
+            }
+            String scheme = uri.getScheme();
+            if (scheme == null || !scheme.equals("https") && !scheme.equals("http")) {
+                print("Unexpected scheme " + scheme + " in " + websiteNode + ", skipping it");
+                continue;
+            }
+            String host = uri.getHost();
+            String www = "www.";
+            if (host.startsWith(www)) {
+                host = host.substring(www.length());
+            }
+            if (!visitedSites.contains(host)) {
+                placesOut.add(n);
+            }
+        }
+    }
+
+    private HashSet<String> loadVistedSites(SLGOptions options) throws IOException {
+        JsonNode root = mapper.readTree(options.visitedSites);
         var visitedSites = new HashSet<String>();
         root.fieldNames().forEachRemaining(visitedSites::add);
-        println("Loaded " + visitedSites.size() + " visited web sites");
-
-//        TODO parse scraped
-//        TODO add to git
-        println("Result: " + root);
-        println("Node type: " + visitedSites);
-
+        return visitedSites;
     }
 
     private Optional<SLGOptions> parseOptions(String[] args) throws IOException {
@@ -60,7 +112,7 @@ public class SiteListGenerator {
             if (cl.hasOption(SCRAPED)) {
                 String fileName = cl.getOptionValue(SCRAPED);
                 o.scrapedPlaces = new FileReader(fileName);
-                println("Loading Google Map scraping results from " + fileName);
+                print("Loading Google Map scraping results from " + fileName);
             } else {
                 printError("The parameter \"" + SCRAPED + "\" is required.", options);
                 return Optional.empty();
@@ -69,7 +121,7 @@ public class SiteListGenerator {
             if (cl.hasOption(VISITED)) {
                 String fileName = cl.getOptionValue(VISITED);
                 o.visitedSites = new FileReader(fileName);
-                println("Loading visited web sites from " + fileName);
+                print("Loading visited web sites from " + fileName);
             } else {
                 printError("The parameter \"" + VISITED + "\" is required.", options);
                 return Optional.empty();
@@ -78,7 +130,7 @@ public class SiteListGenerator {
             if (cl.hasOption(SITE_LIST)) {
                 String fileName = cl.getOptionValue(SITE_LIST);
                 o.siteList = new FileWriter(fileName);
-                println("Writing sites to visit to " + fileName);
+                print("Writing sites to visit to " + fileName);
             } else {
                 printError("The parameter \"" + SITE_LIST + "\" is required.", options);
                 return Optional.empty();
@@ -86,7 +138,7 @@ public class SiteListGenerator {
 
             return Optional.of(o);
         } catch (ParseException e) {
-            println("Command line parsing failure: " + e.getMessage());
+            print("Command line parsing failure: " + e.getMessage());
             return Optional.empty();
         }
     }
@@ -108,12 +160,12 @@ public class SiteListGenerator {
     }
 
     private void printError(String message, Options options) {
-        println("ERROR: " + message);
-        println("");
+        print("ERROR: " + message);
+        print("");
         printHelp(options);
     }
 
-    private void println(String s) {
+    private void print(String s) {
         System.out.println(s);
     }
 
