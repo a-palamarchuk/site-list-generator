@@ -29,7 +29,8 @@ public class SiteListGenerator {
     private static final String CENTER = "center";
     private static final String HELP = "help";
     private static final String SITE_LIST = "site-list";
-    public static final String DISTANCE = "distance";
+    private static final String DISTANCE = "distance";
+    private static final String TITLE = "title";
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -48,6 +49,51 @@ public class SiteListGenerator {
         if (options.centerLat.isPresent()) {
             print("Sorting places by distance");
             addDistanceAndSort(places, options.centerLat.get(), options.centerLng.get());
+        }
+        generateSiteList(places, options);
+    }
+
+    private void generateSiteList(List<JsonNode> places, SLGOptions options) throws IOException {
+        var useDistance = options.centerLat.isPresent();
+        try (Writer out = options.siteList) {
+            out.write("<!DOCTYPE html>\n<html>\n");
+            out.write("<header>\n<title>Visit</title>\n</header>\n");
+            out.write("<body>\n<table border=\"1px\">\n");
+            out.write("<tr>\n");
+            if (useDistance) {
+                out.write("<th>Distance</th>");
+            }
+            out.write("<th>Website</th><th>Map</th><th>Name</th>\n");
+            out.write("</tr>\n");
+
+            for (var place: places) {
+                out.write("<tr>");
+                if (useDistance) {
+                    double distance = place.get(DISTANCE).asDouble();
+                    out.write("<td>" + String.format("%.2f", distance) + "</td>");
+                }
+
+                var title = place.get(TITLE).asText();
+                out.write("<td>");
+                var website = getWebsite(place);
+                URI uri;
+                try {
+                    uri = new URI(website);
+                } catch (URISyntaxException e) {
+                    // should not happen because it is already validated
+                    throw new RuntimeException(e);
+                }
+                String host = getHost(uri);
+                out.write("<a href=\"http://" + website + "\">" + host + "</a>");
+                out.write("</td>");
+
+                var mapUrl = place.get("searchPageUrl").asText();
+                out.write("<td><a href=\"" + mapUrl + "\">map</a></td>");
+                out.write("<td>" + title + "</td>");
+                out.write("</tr>\n");
+            }
+
+            out.write("</table>\n</body>\n</html>\n");
         }
     }
 
@@ -83,20 +129,15 @@ public class SiteListGenerator {
         var places = new ArrayList<JsonNode>();
         for (var n: root) {
             if (!hasWebsite(n)) {
-                places.add(n);
                 noWebsitePlaceCount++;
                 continue;
             }
+            var website = getWebsite(n);
             URI uri;
-            var website = n.get("website").asText();
-            var urlPrefix = "/url?q=";
-            if (website.startsWith(urlPrefix)) {
-                website = website.substring(urlPrefix.length());
-            }
             try {
                 uri = new URI(website);
             } catch (URISyntaxException e) {
-                print("Failed to parse " + website + " for " + n.get("title") + ", skipping");
+                print("Failed to parse " + website + " for " + n.get(TITLE) + ", skipping");
                 continue;
             }
             String scheme = uri.getScheme();
@@ -104,18 +145,32 @@ public class SiteListGenerator {
                 print("Unexpected scheme " + scheme + " in " + website + ", skipping it");
                 continue;
             }
-            String host = uri.getHost();
-            String www = "www.";
-            if (host.startsWith(www)) {
-                host = host.substring(www.length());
-            }
+            String host = getHost(uri);
             if (!visitedSites.contains(host)) {
                 places.add(n);
             }
         }
-        print("Filtered scraped places down to " + places.size());
-        print("of which " + noWebsitePlaceCount + " don't have web sites.");
+        print(noWebsitePlaceCount + " places don't have web sites and were excluded.");
+        print("Filtered down to " + places.size() + " places");
         return places;
+    }
+
+    private static String getHost(URI uri) {
+        String host = uri.getHost();
+        String www = "www.";
+        if (host.startsWith(www)) {
+            host = host.substring(www.length());
+        }
+        return host;
+    }
+
+    private static String getWebsite(JsonNode place) {
+        var website = place.get("website").asText();
+        var urlPrefix = "/url?q=";
+        if (website.startsWith(urlPrefix)) {
+            website = website.substring(urlPrefix.length());
+        }
+        return website;
     }
 
     private HashSet<String> loadVisitedSites(SLGOptions options) throws IOException {
@@ -223,7 +278,7 @@ public class SiteListGenerator {
      * into account height difference. If you are not interested in height
      * difference pass 0.0. Uses Haversine method as its base.
      * Copied from StackOverflow.
-     * @return distance in meters
+     * @return distance in meters.
      */
     public static double distance(double lat1, double lng1, double lat2, double lng2) {
         int R = 6371; // Radius of the earth
