@@ -84,7 +84,7 @@ public class SiteListGenerator {
                     throw new RuntimeException(e);
                 }
                 String host = getHost(uri);
-                out.write("<a href=\"http://" + website + "\">" + host + "</a>");
+                out.write("<a href=\"http://" + host + "\">" + host + "</a>");
                 out.write("</td>");
 
                 var mapUrl = place.get("searchPageUrl").asText();
