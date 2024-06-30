@@ -59,15 +59,16 @@ public class SiteListGenerator {
             out.write("<!DOCTYPE html>\n<html>\n");
             out.write("<header>\n<title>Visit</title>\n</header>\n");
             out.write("<body>\n<table border=\"1px\">\n");
-            out.write("<tr>\n");
+            out.write("<tr><th>Idx</th>\n");
             if (useDistance) {
                 out.write("<th>Distance</th>");
             }
             out.write("<th>Website</th><th>Map</th><th>Name</th>\n");
             out.write("</tr>\n");
 
+            var placeIdx = 1;
             for (var place: places) {
-                out.write("<tr>");
+                out.write("<tr><td>" + placeIdx++ + "</td>");
                 if (useDistance) {
                     double distance = place.get(DISTANCE).asDouble();
                     out.write("<td>" + String.format("%.2f", distance) + "</td>");
