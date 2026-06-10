@@ -269,8 +269,8 @@ public class SiteListGenerator {
         HelpFormatter formatter = new HelpFormatter();
         formatter.setWidth(100);
 
-        String header = "Searches companies by keywords in the specified area and writes their ids "
-                + "to the output file.";
+        String header = "generates an HTML list of company websites to visit, filtered by "
+            + "already-visited sites and optionally sorted by distance from a specified location.";
         formatter.printHelp("gmSearch", header, options, null);
     }
 
@@ -278,7 +278,6 @@ public class SiteListGenerator {
      * Calculate distance between two points in latitude and longitude taking
      * into account height difference. If you are not interested in height
      * difference pass 0.0. Uses Haversine method as its base.
-     * Copied from StackOverflow.
      * @return distance in meters.
      */
     public static double distance(double lat1, double lng1, double lat2, double lng2) {
